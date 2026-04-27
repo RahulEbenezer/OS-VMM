@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Virtual Machine Monitor (Mini Hypervisor Simulation)</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --color-bg-primary: #ffffff;
+      --color-bg-secondary: #f7f6f1;
+      --color-bg-tertiary: #efeee6;
+      --color-text-primary: #2c2c2a;
+      --color-text-secondary: #73726c;
+      --color-text-tertiary: #a4a39b;
+      --color-border-primary: #3d3d3a;
+      --color-border-secondary: #5f5e5a;
+      --color-border-tertiary: #b4b2a9;
+      --color-border-danger: #a32d2d;
+      --color-text-info: #185fa5;
+      --color-text-success: #3b6d11;
+      --color-text-warning: #854f0b;
+      --color-text-danger: #a32d2d;
+      --color-bg-info: rgba(24,95,165,0.08);
+      --color-bg-success: rgba(59,109,17,0.08);
+      --color-bg-warning: rgba(133,79,11,0.08);
+      --color-bg-danger: rgba(163,45,45,0.08);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "Monaco", "Courier New", monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --color-bg-primary: #1a1a18;
+        --color-bg-secondary: #26261e;
+        --color-bg-tertiary: #32312a;
+        --color-text-primary: #e0dfd7;
+        --color-text-secondary: #a4a39b;
+        --color-text-tertiary: #73726c;
+        --color-border-primary: #5f5e5a;
+        --color-border-secondary: #444441;
+        --color-border-tertiary: #32312a;
+        --color-border-danger: #f09595;
+        --color-text-info: #b5d4f4;
+        --color-text-success: #97c459;
+        --color-text-warning: #ef9f27;
+        --color-text-danger: #f09595;
+        --color-bg-info: rgba(181,212,244,0.08);
+        --color-bg-success: rgba(151,196,89,0.08);
+        --color-bg-warning: rgba(239,159,39,0.08);
+        --color-bg-danger: rgba(240,149,149,0.08);
+      }
+    }
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--color-bg-tertiary);
+      color: var(--color-text-primary);
+      padding: 2rem 1rem;
+    }
+    .header {
+      max-width: 1000px;
+      margin: 0 auto 2rem;
+      text-align: center;
+    }
+    .header h1 {
+      font-size: 32px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--color-text-primary);
+    }
+    .header p {
+      font-size: 14px;
+      color: var(--color-text-secondary);
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: var(--color-bg-primary);
+      border-radius: 12px;
+      border: 0.5px solid var(--color-border-tertiary);
+      padding: 2rem;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+    .vmm { font-size: 13px; }
+    .vmm-tabs { display: flex; gap: 4px; margin-bottom: 14px; border-bottom: 0.5px solid var(--color-border-tertiary); padding-bottom: 8px; }
+    .vmm-tab { padding: 4px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 500; background: none; border: 0.5px solid transparent; color: var(--color-text-secondary); transition: all .15s; }
+    .vmm-tab:hover { background: var(--color-bg-secondary); }
+    .vmm-tab.act { background: var(--color-bg-secondary); border-color: var(--color-border-secondary); color: var(--color-text-primary); }
+    
+    .host-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-bottom: 14px; }
+    .hstat { background: var(--color-bg-secondary); border-radius: 8px; padding: 10px 12px; }
+    .hstat-lbl { font-size: 11px; color: var(--color-text-tertiary); margin-bottom: 3px; }
+    .hstat-val { font-size: 17px; font-weight: 500; }
+    .hstat-sub { font-size: 10px; color: var(--color-text-tertiary); margin-top: 2px; }
+    .rbar { height: 3px; background: var(--color-border-tertiary); border-radius: 2px; margin-top: 5px; overflow: hidden; }
+    .rfill { height: 100%; border-radius: 2px; transition: width .6s ease; }
+    
+    .vm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+    .vm-card { background: var(--color-bg-primary); border: 0.5px solid var(--color-border-tertiary); border-radius: 12px; padding: 12px 14px; border-left-width: 3px; transition: all .15s; }
+    .vm-card:hover { border-color: var(--color-border-secondary); box-shadow: 0 2px 6px rgba(0,0,0,0.05); }
+    .vm-hdr { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
+    .vm-name { font-weight: 500; font-size: 13px; }
+    .vm-os { font-size: 10px; color: var(--color-text-tertiary); margin-top: 2px; }
+    .vm-badge { font-size: 10px; padding: 2px 7px; border-radius: 10px; font-weight: 500; white-space: nowrap; }
+    .b-run { background: var(--color-bg-success); color: var(--color-text-success); }
+    .b-stop { background: var(--color-bg-secondary); color: var(--color-text-secondary); }
+    .b-pause { background: var(--color-bg-warning); color: var(--color-text-warning); }
+    .b-start { background: var(--color-bg-info); color: var(--color-text-info); }
+    
+    .resrow { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--color-text-secondary); }
+    .reslbl { width: 28px; }
+    .restrk { flex: 1; height: 3px; background: var(--color-border-tertiary); border-radius: 2px; overflow: hidden; }
+    .resval { width: 28px; text-align: right; font-size: 10px; }
+    
+    .vm-con { max-height: 60px; overflow-y: auto; font-family: var(--font-mono); font-size: 10px; padding: 5px 7px; background: var(--color-bg-secondary); border-radius: 4px; margin-top: 8px; color: var(--color-text-secondary); line-height: 1.5; }
+    .vm-acts { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+    .vbtn { font-size: 10px; padding: 3px 8px; border-radius: 5px; border: 0.5px solid var(--color-border-secondary); background: none; cursor: pointer; color: var(--color-text-secondary); transition: all .12s; font-family: var(--font-sans); }
+    .vbtn:hover { background: var(--color-bg-secondary); color: var(--color-text-primary); }
+    .vbtn.red:hover { background: var(--color-bg-danger); color: var(--color-text-danger); border-color: var(--color-border-danger); }
+    .vbtn:disabled { opacity: 0.35; cursor: not-allowed; }
+    
+    .add-vm { width: 100%; padding: 7px; border: 0.5px dashed var(--color-border-secondary); border-radius: 12px; background: none; cursor: pointer; color: var(--color-text-secondary); font-size: 12px; transition: all .15s; margin-top: 10px; font-family: var(--font-sans); }
+    .add-vm:hover { background: var(--color-bg-secondary); color: var(--color-text-primary); }
+    
+    .cform { background: var(--color-bg-secondary); border-radius: 12px; padding: 14px; margin-top: 10px; border: 0.5px solid var(--color-border-tertiary); }
+    .frow { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
+    .flbl { font-size: 11px; color: var(--color-text-secondary); width: 72px; flex-shrink: 0; }
+    .fval { font-size: 12px; font-weight: 500; min-width: 38px; color: var(--color-text-primary); }
+    .frow input, .frow select { font-family: var(--font-sans); font-size: 12px; background: var(--color-bg-primary); border: 0.5px solid var(--color-border-tertiary); border-radius: 6px; padding: 5px 8px; color: var(--color-text-primary); }
+    .frow input[type=range] { padding: 0; }
+    
+    .panel { display: none; min-height: 320px; }
+    .panel.act { display: block; }
+    
+    .sched-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .sched-lbl { font-size: 10px; color: var(--color-text-tertiary); width: 46px; font-family: var(--font-mono); flex-shrink: 0; }
+    .sched-trk { flex: 1; height: 20px; background: var(--color-bg-secondary); border-radius: 4px; overflow: hidden; display: flex; }
+    .sched-sl { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 500; transition: all .4s; border-right: 1px solid var(--color-bg-primary); overflow: hidden; }
+    
+    .mem-viz { display: flex; height: 120px; border: 0.5px solid var(--color-border-tertiary); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+    .mem-seg { display: flex; flex-direction: column; align-items: center; justify-content: center; transition: flex .6s ease; position: relative; border-right: 0.5px solid var(--color-border-tertiary); min-width: 0; }
+    .mem-seg-lbl { font-size: 9px; font-weight: 500; white-space: nowrap; overflow: hidden; max-width: 90%; }
+    .mem-seg-pct { font-size: 8px; opacity: 0.7; margin-top: 1px; }
+    
+    .sc-table { width: 100%; font-size: 11px; border-collapse: collapse; }
+    .sc-table th { text-align: left; font-weight: 500; color: var(--color-text-secondary); padding: 5px 6px; border-bottom: 0.5px solid var(--color-border-tertiary); font-size: 10px; }
+    .sc-table td { padding: 4px 6px; border-bottom: 0.5px solid var(--color-border-tertiary); font-family: var(--font-mono); font-size: 10px; }
+    .sc-table tr:last-child td { border-bottom: none; }
+    .scnew { animation: flashr .7s ease; }
+    @keyframes flashr { 0%{background:var(--color-bg-info)} 100%{background:transparent} }
+    
+    .log-scr { height: 280px; overflow-y: auto; font-family: var(--font-mono); font-size: 10px; padding: 8px; background: var(--color-bg-secondary); border-radius: 8px; border: 0.5px solid var(--color-border-tertiary); }
+    .log-e { padding: 1px 0; line-height: 1.6; }
+    .lt { color: var(--color-text-tertiary); margin-right: 6px; }
+    .li { color: var(--color-text-info); margin-right: 4px; }
+    .lw { color: var(--color-text-warning); margin-right: 4px; }
+    .le { color: var(--color-text-danger); margin-right: 4px; }
+    .lm { color: var(--color-text-primary); }
+    
+    .section-hd { font-size: 12px; font-weight: 500; color: var(--color-text-secondary); margin-bottom: 8px; margin-top: 14px; }
+    .info-box { background: var(--color-bg-secondary); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 10px; color: var(--color-text-secondary); border-left: 3px solid var(--color-text-info); }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Virtual Machine Monitor</h1>
+    <p>Interactive Mini Hypervisor Simulation — Manage CPU scheduling, memory isolation, and guest VM environments</p>
+  </div>
+
+  <div class="container">
+    <div class="vmm">
+      <div class="host-bar" id="hbar"></div>
+
+      <div class="vmm-tabs">
+        <button class="vmm-tab act" onclick="tab('vms',this)">Guest VMs</button>
+        <button class="vmm-tab" onclick="tab('sched',this)">Scheduler</button>
+        <button class="vmm-tab" onclick="tab('mem',this)">Memory</button>
+        <button class="vmm-tab" onclick="tab('sc',this)">Syscalls</button>
+        <button class="vmm-tab" onclick="tab('log',this)">Event Log</button>
+      </div>
+
+      <!-- VMs Panel -->
+      <div class="panel act" id="p-vms">
+        <div class="vm-grid" id="vmgrid"></div>
+        <button class="add-vm" onclick="toggleForm()">+ Provision new VM</button>
+        <div class="cform" id="cform" style="display:none">
+          <div class="frow"><span class="flbl">Name</span><input type="text" id="fnm" placeholder="guest-vm-4"></div>
+          <div class="frow"><span class="flbl">OS</span><select id="fos"><option>Ubuntu 22.04</option><option>Debian 12</option><option>Alpine Linux</option><option>Windows Server 2022</option><option>CentOS Stream 9</option></select></div>
+          <div class="frow"><span class="flbl">vCPUs</span><input type="range" id="fcpu" min="1" max="4" value="2" step="1" oninput="document.getElementById('fcpuv').textContent=this.value" style="flex:1"><span class="fval" id="fcpuv">2</span></div>
+          <div class="frow"><span class="flbl">RAM (GB)</span><input type="range" id="fram" min="1" max="8" value="2" step="1" oninput="document.getElementById('framv').textContent=this.value+'GB'" style="flex:1"><span class="fval" id="framv">2GB</span></div>
+          <div class="frow"><span class="flbl">Disk (GB)</span><input type="range" id="fdisk" min="10" max="100" value="20" step="10" oninput="document.getElementById('fdiskv').textContent=this.value+'GB'" style="flex:1"><span class="fval" id="fdiskv">20GB</span></div>
+          <div class="frow"><span class="flbl">Priority</span><select id="fprio"><option value="high">High</option><option value="normal" selected>Normal</option><option value="low">Low</option></select></div>
+          <div style="display:flex;gap:6px;margin-top:4px;"><button class="vbtn" onclick="createVM()" style="flex:1;padding:6px;border-color:var(--color-border-primary);font-weight:500">Create VM</button><button class="vbtn" onclick="toggleForm()" style="padding:6px 12px;">Cancel</button></div>
+        </div>
+      </div>
+
+      <!-- Scheduler Panel -->
+      <div class="panel" id="p-sched">
+        <div class="info-box">CPU time-slice allocation across physical cores — live round-robin simulation</div>
+        <div id="schedgrid"></div>
+        <div class="section-hd">Scheduling policy</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;" id="polbtns">
+          <button class="vbtn" id="pol-rr" onclick="setPol('rr',this)" style="border-color:var(--color-border-primary);font-weight:500">Round Robin</button>
+          <button class="vbtn" id="pol-prio" onclick="setPol('prio',this)">Priority</button>
+          <button class="vbtn" id="pol-fair" onclick="setPol('fair',this)">Fair Share</button>
+        </div>
+        <div class="section-hd">Time slice</div>
+        <div style="display:flex;align-items:center;gap:8px;"><input type="range" min="5" max="100" value="20" step="5" id="slsl" oninput="updSlice(this.value)" style="flex:1"><span id="slval" style="font-size:12px;font-weight:500;min-width:44px;color:var(--color-text-primary);">20ms</span></div>
+        <div class="section-hd">VM CPU utilization</div>
+        <div id="cpuutil"></div>
+      </div>
+
+      <!-- Memory Panel -->
+      <div class="panel" id="p-mem">
+        <div class="info-box">Physical address space — shadow page tables enforce strict isolation between guest VMs</div>
+        <div class="mem-viz" id="memviz"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;font-size:11px;" id="memleg"></div>
+        <div style="background:var(--color-bg-secondary);border-radius:8px;padding:12px;border:0.5px solid var(--color-border-tertiary);">
+          <div style="font-size:12px;font-weight:500;margin-bottom:8px;color:var(--color-text-primary);">Isolation guarantees</div>
+          <div id="memtbl"></div>
+        </div>
+      </div>
+
+      <!-- Syscalls Panel -->
+      <div class="panel" id="p-sc">
+        <div class="info-box">Hypercall interface intercepts guest syscalls before forwarding to host kernel — last 20 events</div>
+        <div style="overflow-x:auto;">
+          <table class="sc-table"><thead><tr><th>#</th><th>VM</th><th>Syscall</th><th>Arguments</th><th>Result</th><th style="text-align:right">μs</th></tr></thead><tbody id="sctbody"></tbody></table>
+        </div>
+      </div>
+
+      <!-- Log Panel -->
+      <div class="panel" id="p-log">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div style="font-size:10px;color:var(--color-text-tertiary)">Hypervisor kernel event log</div>
+          <button class="vbtn" onclick="clrLog()">Clear</button>
+        </div>
+        <div class="log-scr" id="logscr"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const HOST = { cpu: 8, ram: 16, disk: 500 };
+    const VCOLS = ['#378ADD','#1D9E75','#D85A30','#9F77DD','#D4537E','#BA7517'];
+    const VBGS  = ['rgba(55,138,221,0.12)','rgba(29,158,117,0.12)','rgba(216,90,48,0.12)','rgba(159,119,221,0.12)','rgba(212,83,126,0.12)','rgba(186,117,23,0.12)'];
+    const SYSCALLS = ['read','write','open','close','mmap','munmap','fork','execve','wait4','ioctl','socket','connect','sendto','recvfrom','stat','getpid','brk','futex','clone','poll'];
+    const SARGS = {read:'fd=3, buf=0x7fff…, 4096',write:'fd=1, "HTTP/1.1 200", 64',open:'"/etc/hosts", O_RDONLY',mmap:'NULL, 8192, PROT_RW, MAP_ANON',fork:'',execve:'"/bin/sh", ["sh"], env',socket:'AF_INET, SOCK_STREAM, 0',connect:'fd=5, {sin_addr=10.0.0.1:5432}',stat:'"/var/lib/postgresql"',futex:'0x7f4c…, FUTEX_WAIT, 0',ioctl:'fd=0, TIOCGWINSZ',brk:'0x55a3…+4096'};
+
+    let vms = [
+      {id:1,name:'web-server-01',os:'Ubuntu 22.04',vcpu:2,ram:4,disk:40,prio:'high',state:'running',cpu:45,mem:62,dsk:28,uptime:3661,con:['[0.000] Booting Linux 6.2.0','[1.234] Detected 2 vCPUs via VT-x','[2.011] nginx: worker process started','[ OK ] System ready — port 80/443']},
+      {id:2,name:'db-primary',os:'Debian 12',vcpu:4,ram:8,disk:100,prio:'high',state:'running',cpu:72,mem:78,dsk:51,uptime:7212,con:['[0.000] Debian GNU/Linux 12','[1.456] PostgreSQL 15 initializing…','[2.890] database: listening :5432','[ OK ] Accept connections — WAL ready']},
+      {id:3,name:'worker-queue',os:'Alpine Linux',vcpu:1,ram:2,disk:20,prio:'normal',state:'paused',cpu:0,mem:34,dsk:12,uptime:1802,con:['[0.000] Alpine Linux v3.18','[0.812] RabbitMQ 3.12 started','[VMCS] vCPU state saved to memory','[HALT] Suspended by hypervisor']},
+    ];
+    let idc=4, pol='rr', tslice=20, loglines=[], sctick=0, srows=[], stcnt=0, curtab='vms', anmtick=0;
+
+    function lg(lv,msg){ const t=new Date().toTimeString().slice(0,8); loglines.unshift({t,lv,msg}); if(loglines.length>120)loglines.pop(); if(curtab==='log')renderLog(); }
+    function renderLog(){ const el=document.getElementById('logscr'); if(!el)return; el.innerHTML=loglines.map(l=>`<div class="log-e"><span class="lt">${l.t}</span><span class="l${l.lv}">[${l.lv.toUpperCase()}]</span><span class="lm">${l.msg}</span></div>`).join(''); }
+    function clrLog(){ loglines=[]; renderLog(); }
+    function badgeClass(s){ return s==='running'?'b-run':s==='paused'?'b-pause':s==='starting'||s==='stopping'?'b-start':'b-stop'; }
+    function badgeText(s){ return s==='starting'?'Starting…':s==='stopping'?'Stopping…':s[0].toUpperCase()+s.slice(1); }
+    function rbar(pct,c){ return `<div class="restrk"><div class="rfill" style="width:${Math.min(100,pct)}%;background:${c}"></div></div>`; }
+
+    function vmBtns(vm){ const id=vm.id;
+      if(vm.state==='stopped') return `<button class="vbtn" onclick="vmAct(${id},'start')">Start</button><button class="vbtn red" onclick="vmAct(${id},'delete')">Delete</button>`;
+      if(vm.state==='running') return `<button class="vbtn" onclick="vmAct(${id},'pause')">Suspend</button><button class="vbtn" onclick="vmAct(${id},'snap')">Snapshot</button><button class="vbtn red" onclick="vmAct(${id},'stop')">Stop</button>`;
+      if(vm.state==='paused') return `<button class="vbtn" onclick="vmAct(${id},'resume')">Resume</button><button class="vbtn red" onclick="vmAct(${id},'stop')">Stop</button>`;
+      return `<button class="vbtn" disabled>…</button>`;
+    }
+
+    function renderVMs(){ const g=document.getElementById('vmgrid'); if(!g)return;
+      g.innerHTML=vms.map((vm,i)=>{
+        const col=VCOLS[i%VCOLS.length], bg=VBGS[i%VBGS.length];
+        const uphr=Math.floor(vm.uptime/3600), upmn=Math.floor((vm.uptime%3600)/60);
+        return `<div class="vm-card" style="border-left-color:${col}">
+          <div class="vm-hdr"><div><div class="vm-name">${vm.name}</div><div class="vm-os">${vm.os} · ${vm.vcpu} vCPU · ${vm.ram}GB RAM · Prio: ${vm.prio}</div></div>
+          <span class="vm-badge ${badgeClass(vm.state)}">${badgeText(vm.state)}</span></div>
+          <div class="resrow"><span class="reslbl">CPU</span>${rbar(vm.cpu,'var(--color-text-info)')}<span class="resval">${vm.cpu}%</span></div>
+          <div class="resrow"><span class="reslbl">RAM</span>${rbar(vm.mem,'var(--color-text-success)')}<span class="resval">${vm.mem}%</span></div>
+          <div class="resrow"><span class="reslbl">Disk</span>${rbar(vm.dsk,'var(--color-text-warning)')}<span class="resval">${vm.dsk}%</span></div>
+          ${vm.state!=='stopped'?`<div class="vm-con">${(vm.con||[]).slice(-5).join('<br>')}</div>`:''}
+          <div style="font-size:10px;color:var(--color-text-tertiary);margin-top:6px;">${vm.state==='running'?`Uptime: ${uphr}h ${upmn}m`:''}</div>
+          <div class="vm-acts">${vmBtns(vm)}</div></div>`;
+      }).join(''); renderHBar();
+    }
+
+    function vmAct(id,a){ const vm=vms.find(v=>v.id===id); if(!vm)return;
+      if(a==='start'&&vm.state==='stopped'){ vm.state='starting'; lg('info',`VM ${vm.name}: power-on sequence initiated (${vm.vcpu} vCPU, ${vm.ram}GB)`); renderVMs(); setTimeout(()=>{ vm.state='running'; vm.cpu=Math.floor(Math.random()*30+10); vm.con.push(`[ OK ] VM ${vm.name} boot complete`); lg('info',`VM ${vm.name}: entered RUNNING state, VMCS loaded`); renderVMs(); },2000); }
+      else if(a==='pause'&&vm.state==='running'){ vm.state='paused'; vm.cpu=0; vm.con.push('[VMCS] vCPU halted — register state saved'); lg('warn',`VM ${vm.name}: suspended — vCPU state serialized to hypervisor memory`); renderVMs(); }
+      else if(a==='resume'&&vm.state==='paused'){ vm.state='running'; vm.cpu=Math.floor(Math.random()*30+10); vm.con.push('[ OK ] Resumed from suspended state'); lg('info',`VM ${vm.name}: resumed — VMCS restored, vCPU running`); renderVMs(); }
+      else if(a==='stop'){ vm.state='stopping'; lg('warn',`VM ${vm.name}: ACPI shutdown initiated`); renderVMs(); setTimeout(()=>{ vm.state='stopped'; vm.cpu=0; vm.uptime=0; lg('info',`VM ${vm.name}: powered off — resources released`); renderVMs(); },1500); }
+      else if(a==='delete'){ if(vm.state!=='stopped')return; vms=vms.filter(v=>v.id!==id); lg('warn',`VM ${vm.name}: destroyed — disk image and page tables deallocated`); renderVMs(); }
+      else if(a==='snap'){ lg('info',`VM ${vm.name}: live snapshot created — copy-on-write fork of memory pages`); }
+    }
+
+    function toggleForm(){ const f=document.getElementById('cform'); f.style.display=f.style.display==='none'?'block':'none'; if(f.style.display==='block') document.getElementById('fnm').value=`guest-vm-${idc+1}`; }
+    function createVM(){ const nm=document.getElementById('fnm').value.trim()||`guest-vm-${++idc}`;
+      const vm={id:++idc,name:nm,os:document.getElementById('fos').value,vcpu:+document.getElementById('fcpu').value,ram:+document.getElementById('fram').value,disk:+document.getElementById('fdisk').value,prio:document.getElementById('fprio').value,state:'stopped',cpu:0,mem:0,dsk:0,uptime:0,con:[`Provisioned: ${document.getElementById('fcpu').value} vCPU, ${document.getElementById('fram').value}GB RAM, ${document.getElementById('fdisk').value}GB disk`]};
+      vms.push(vm); lg('info',`VM ${nm}: provisioned (${vm.os}, ${vm.vcpu} vCPU, ${vm.ram}GB RAM, ${vm.disk}GB disk)`); toggleForm(); renderVMs();
+    }
+
+    function renderHBar(){ const el=document.getElementById('hbar'); if(!el)return;
+      const run=vms.filter(v=>v.state==='running'); const allocd=vms.filter(v=>v.state!=='stopped');
+      const uc=allocd.reduce((a,v)=>a+v.vcpu,0), ur=allocd.reduce((a,v)=>a+v.ram,0), ud=vms.reduce((a,v)=>a+v.disk,0);
+      const pc=Math.round(uc/HOST.cpu*100), pr=Math.round(ur/HOST.ram*100), pd=Math.round(ud/HOST.disk*100);
+      el.innerHTML=`<div class="hstat"><div class="hstat-lbl">Host CPU</div><div class="hstat-val" style="color:var(--color-text-info)">${uc}/${HOST.cpu} vCPU</div><div class="hstat-sub">${pc}% allocated</div><div class="rbar"><div class="rfill" style="width:${pc}%;background:var(--color-text-info)"></div></div></div>
+      <div class="hstat"><div class="hstat-lbl">Host RAM</div><div class="hstat-val" style="color:var(--color-text-success)">${ur}/${HOST.ram}GB</div><div class="hstat-sub">${pr}% in use</div><div class="rbar"><div class="rfill" style="width:${pr}%;background:var(--color-text-success)"></div></div></div>
+      <div class="hstat"><div class="hstat-lbl">Storage</div><div class="hstat-val" style="color:var(--color-text-warning)">${ud}/${HOST.disk}GB</div><div class="hstat-sub">${pd}% allocated</div><div class="rbar"><div class="rfill" style="width:${pd}%;background:var(--color-text-warning)"></div></div></div>
+      <div class="hstat"><div class="hstat-lbl">VMs</div><div class="hstat-val">${vms.length}</div><div class="hstat-sub">${run.length} running · ${vms.filter(v=>v.state==='paused').length} paused</div></div>`;
+    }
+
+    function buildSched(run, coreIdx, nslots){
+      if(!run.length) return [{name:'idle',weight:1,color:'var(--color-bg-tertiary)',fg:'var(--color-text-tertiary)'}];
+      if(pol==='rr') return Array.from({length:nslots},(_,s)=>{ const vm=run[(coreIdx+s+anmtick)%run.length]; const i=vms.indexOf(vm); return {name:vm.name.slice(0,8),weight:1,color:VBGS[i%VBGS.length],fg:VCOLS[i%VCOLS.length]}; });
+      if(pol==='prio'){ const wmap={high:3,normal:2,low:1}; const exp=run.flatMap(vm=>Array(wmap[vm.prio]||1).fill(vm)); return Array.from({length:nslots},(_,s)=>{ const vm=exp[(coreIdx+s+anmtick)%exp.length]; const i=vms.indexOf(vm); return {name:vm.name.slice(0,8),weight:1,color:VBGS[i%VBGS.length],fg:VCOLS[i%VCOLS.length]}; }); }
+      const tot=run.reduce((a,v)=>a+v.vcpu,0)||1;
+      return run.map(vm=>{ const i=vms.indexOf(vm); return {name:vm.name.slice(0,7),weight:vm.vcpu/tot*nslots,color:VBGS[i%VBGS.length],fg:VCOLS[i%VCOLS.length]}; });
+    }
+
+    function renderSched(){ const g=document.getElementById('schedgrid'); if(!g)return;
+      const run=vms.filter(v=>v.state==='running');
+      g.innerHTML=Array.from({length:HOST.cpu},(_,c)=>{
+        const sl=buildSched(run,c,8);
+        const html=sl.map(s=>`<div class="sched-sl" style="flex:${s.weight};background:${s.color};color:${s.fg}">${s.name}</div>`).join('');
+        return `<div class="sched-row"><span class="sched-lbl">Core ${c}</span><div class="sched-trk">${html}</div></div>`;
+      }).join('');
+      const ub=document.getElementById('cpuutil'); if(!ub)return;
+      ub.innerHTML=run.length?run.map(vm=>{ const i=vms.indexOf(vm); return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;"><span style="width:100px;color:var(--color-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${vm.name}</span><div style="flex:1;height:5px;background:var(--color-bg-secondary);border-radius:2px;overflow:hidden;"><div style="height:100%;width:${vm.cpu}%;background:${VCOLS[i%VCOLS.length]};border-radius:2px;transition:width .5s;"></div></div><span style="width:28px;text-align:right;font-size:10px;color:var(--color-text-tertiary)">${vm.cpu}%</span></div>`; }).join(''):'<div style="font-size:11px;color:var(--color-text-tertiary)">No VMs currently running</div>';
+    }
+
+    function setPol(p,btn){ pol=p; document.querySelectorAll('#polbtns .vbtn').forEach(b=>{ b.style.fontWeight=''; b.style.borderColor=''; }); btn.style.fontWeight='500'; btn.style.borderColor='var(--color-border-primary)'; lg('info',`Scheduler: policy changed to ${p}`); renderSched(); }
+    function updSlice(v){ tslice=+v; document.getElementById('slval').textContent=v+'ms'; lg('info',`Scheduler: time slice adjusted to ${v}ms`); }
+
+    function renderMem(){ const mv=document.getElementById('memviz'); if(!mv)return;
+      const total=HOST.ram*1024; const hyp=512;
+      const segs=[{lbl:'Hypervisor',mb:hyp,col:'#73726c',bg:'rgba(115,114,108,0.18)'},...vms.filter(v=>v.state!=='stopped').map((vm,idx)=>{ const i=vms.indexOf(vm); return {lbl:vm.name.slice(0,10),mb:vm.ram*1024,col:VCOLS[i%VCOLS.length],bg:VBGS[i%VBGS.length]}; })];
+      const usedMB=segs.reduce((a,s)=>a+s.mb,0); const freeMB=Math.max(0,total-usedMB);
+      if(freeMB>0) segs.push({lbl:'Free',mb:freeMB,col:'var(--color-text-tertiary)',bg:'transparent'});
+      mv.innerHTML=segs.map(s=>{ const pct=Math.round(s.mb/total*100); return `<div class="mem-seg" style="flex:${Math.max(1,pct)};background:${s.bg};min-width:${pct<5?'18px':'0'}"><span class="mem-seg-lbl" style="color:${s.col};font-size:9px;transform:rotate(-90deg);white-space:nowrap">${s.lbl}</span><span class="mem-seg-pct" style="color:${s.col};transform:rotate(-90deg)">${pct>4?pct+'%':''}</span></div>`; }).join('');
+      const lg2=document.getElementById('memleg'); if(lg2) lg2.innerHTML=segs.map(s=>`<span style="display:flex;align-items:center;gap:4px;color:var(--color-text-secondary)"><span style="width:10px;height:10px;border-radius:2px;background:${s.col};opacity:0.8;display:inline-block;flex-shrink:0"></span>${s.lbl} (${(s.mb/1024).toFixed(1)}GB)</span>`).join('');
+      const mt=document.getElementById('memtbl'); if(!mt)return;
+      const active=vms.filter(v=>v.state!=='stopped');
+      mt.innerHTML=`<table style="width:100%;font-size:11px;border-collapse:collapse;"><tr style="color:var(--color-text-secondary)"><th style="text-align:left;padding:4px 0;font-weight:500;border-bottom:0.5px solid var(--color-border-tertiary)">Guest VM</th><th style="text-align:left;padding:4px 0;font-weight:500;border-bottom:0.5px solid var(--color-border-tertiary)">Page tables</th><th style="text-align:left;padding:4px 0;font-weight:500;border-bottom:0.5px solid var(--color-border-tertiary)">IOMMU</th><th style="text-align:right;padding:4px 0;font-weight:500;border-bottom:0.5px solid var(--color-border-tertiary)">4KB pages</th></tr>
+      ${active.map(vm=>`<tr><td style="padding:5px 0;font-family:var(--font-mono);font-size:10px">${vm.name}</td><td style="padding:5px 0;color:var(--color-text-success)">Shadow PT (EPT)</td><td style="padding:5px 0;color:var(--color-text-success)">Active</td><td style="padding:5px 0;text-align:right;font-family:var(--font-mono);font-size:10px">${(vm.ram*1024*256).toLocaleString()}</td></tr>`).join('')}
+      ${active.length?'':'<tr><td colspan="4" style="padding:6px 0;color:var(--color-text-tertiary);font-size:10px;">No active VMs — start a VM to allocate memory regions</td></tr>'}
+      <tr><td colspan="4" style="padding:6px 0;color:var(--color-text-tertiary);font-size:10px;border-top:0.5px solid var(--color-border-tertiary)">Extended Page Tables (EPT) prevent guests from accessing hypervisor or peer VM memory</td></tr></table>`;
+    }
+
+    function addSC(){ const run=vms.filter(v=>v.state==='running'); if(!run.length)return;
+      const vm=run[Math.floor(Math.random()*run.length)]; const sc=SYSCALLS[Math.floor(Math.random()*SYSCALLS.length)];
+      const us=Math.floor(Math.random()*180+4); const err=Math.random()>.93; const res=err?`-${Math.floor(Math.random()*20+1)} (EFAULT)`:'0 (OK)';
+      const i=vms.indexOf(vm);
+      srows.unshift({n:++stcnt,vm:vm.name,col:VCOLS[i%VCOLS.length],sc,args:SARGS[sc]||'…',res,err,us});
+      if(srows.length>20)srows.pop();
+    }
+
+    function renderSC(){ const tb=document.getElementById('sctbody'); if(!tb)return;
+      tb.innerHTML=srows.map((r,i)=>`<tr class="${i===0?'scnew':''}"><td style="color:var(--color-text-tertiary)">${r.n}</td><td style="color:${r.col};font-weight:500">${r.vm.slice(0,13)}</td><td style="color:var(--color-text-info)">${r.sc}</td><td style="color:var(--color-text-secondary);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.args}</td><td style="color:${r.err?'var(--color-text-danger)':'var(--color-text-success)'}">${r.res}</td><td style="text-align:right;color:var(--color-text-tertiary)">${r.us}</td></tr>`).join('');
+    }
+
+    function tab(t,btn){ curtab=t; document.querySelectorAll('.vmm-tab').forEach(b=>b.classList.remove('act')); btn.classList.add('act'); document.querySelectorAll('.panel').forEach(p=>p.classList.remove('act')); document.getElementById('p-'+t).classList.add('act');
+      if(t==='sched')renderSched(); else if(t==='mem')renderMem(); else if(t==='sc')renderSC(); else if(t==='log')renderLog();
+    }
+
+    let tick=0;
+    setInterval(()=>{ tick++; anmtick=tick;
+      vms.forEach(vm=>{ if(vm.state==='running'){ vm.cpu=Math.max(2,Math.min(98,vm.cpu+Math.floor((Math.random()-.44)*9))); vm.mem=Math.max(10,Math.min(95,vm.mem+Math.floor((Math.random()-.5)*2))); vm.uptime+=2; } });
+      addSC(); if(tick%2===0)addSC();
+      if(tick%6===0){ const msgs=['EPT violation: guest page fault handled (MMIO emulation)','VMCS context switch: saved xCR0, EFER, LSTAR','vNIC interrupt coalescing: 48 packets batched','CPUID intercept: hiding hypervisor from guest','Hypercall: HVMOP_set_mem_type (PAT WB→UC)','TLB shootdown IPI: shadow PT invalidated across 4 cores','I/O intercept: port 0x70 CMOS access emulated']; lg('info',msgs[Math.floor(Math.random()*msgs.length)]); }
+      if(tick%14===0){ const w=['Memory balloon: reclaimed 128MB from idle VM','vCPU preemption: priority inversion detected — boosting','Disk I/O: 50MB/s cap enforced (QoS policy)']; lg('warn',w[Math.floor(Math.random()*w.length)]); }
+      if(curtab==='vms')renderVMs(); else if(curtab==='sched')renderSched(); else if(curtab==='sc')renderSC(); else if(curtab==='log')renderLog();
+      renderHBar();
+    },1000);
+
+    lg('info','VMM initialized — Intel VT-x + AMD-Vi IOMMU enabled');
+    lg('info',`Host: ${HOST.cpu} physical cores / ${HOST.ram}GB RAM / ${HOST.disk}GB NVMe`);
+    lg('info','EPT (Extended Page Tables) active — hardware-assisted memory isolation');
+    lg('info','Scheduler: Round-Robin, 20ms time slices, 3 guest VMs loaded');
+    renderVMs();
+  </script>
+</body>
+</html>
